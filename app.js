@@ -1,0 +1,389 @@
+/* CrimTable (PWA): форма + фото з підписами -> Word «Таблиця ілюстрацій». Усе працює на пристрої. */
+(function () {
+  'use strict';
+
+  var D = window.CrimDocx;
+  var MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+  var MAX_SIDE = 1800;
+  var QUALITY = 0.85;
+
+  var ICON_UP = '<svg viewBox="0 0 24 24" width="22" height="22"><path fill="currentColor" d="M4 12l1.4 1.4L11 7.8V20h2V7.8l5.6 5.6L20 12l-8-8-8 8z"/></svg>';
+  var ICON_DOWN = '<svg viewBox="0 0 24 24" width="22" height="22"><path fill="currentColor" d="M20 12l-1.4-1.4L13 16.2V4h-2v12.2l-5.6-5.6L4 12l8 8 8-8z"/></svg>';
+  var ICON_TRASH = '<svg viewBox="0 0 24 24" width="22" height="22"><path fill="currentColor" d="M6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>';
+
+  function $(id) { return document.getElementById(id); }
+  var els = {
+    criminalist: $('criminalist'), investigator: $('investigator'), date: $('date'), eo: $('eo'), what: $('what'),
+    count: $('count'), list: $('photoList'), cam: $('camInput'), gal: $('galInput')
+  };
+  var state = { photos: [] };
+
+  /* ---------- сховище (IndexedDB) ---------- */
+  var idb = null;
+  function openDb() {
+    return new Promise(function (resolve) {
+      if (!window.indexedDB) { resolve(null); return; }
+      try {
+        var req = indexedDB.open('crimtable', 1);
+        req.onupgradeneeded = function () {
+          req.result.createObjectStore('kv');
+          req.result.createObjectStore('photos');
+        };
+        req.onsuccess = function () { resolve(req.result); };
+        req.onerror = function () { resolve(null); };
+      } catch (e) { resolve(null); }
+    });
+  }
+  function dbReq(store, mode, fn) {
+    return new Promise(function (resolve, reject) {
+      if (!idb) { resolve(undefined); return; }
+      try {
+        var tx = idb.transaction(store, mode);
+        var r = fn(tx.objectStore(store));
+        tx.oncomplete = function () { resolve(r ? r.result : undefined); };
+        tx.onerror = tx.onabort = function () { reject(tx.error); };
+      } catch (e) { reject(e); }
+    });
+  }
+
+  function pad(n) { return n < 10 ? '0' + n : '' + n; }
+  function todayISO() {
+    var d = new Date();
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+  }
+
+  var saveTimer = null;
+  function saveSoon() { clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 300); }
+  function saveNow() {
+    clearTimeout(saveTimer);
+    try { localStorage.setItem('criminalist', els.criminalist.value.trim()); } catch (e) { /* ignore */ }
+    var meta = {
+      investigator: els.investigator.value, eo: els.eo.value, what: els.what.value, date: els.date.value,
+      order: state.photos.map(function (p) { return { id: p.id, caption: p.caption }; })
+    };
+    return dbReq('kv', 'readwrite', function (os) { return os.put(meta, 'draft'); }).catch(function () { /* ignore */ });
+  }
+
+  /* ---------- допоміжне UI ---------- */
+  function setBusy(on, text) {
+    $('overlay').hidden = !on;
+    $('overlayText').textContent = text || '';
+    $('btnFinish').disabled = on;
+  }
+  function closeModal() { $('modal').hidden = true; }
+  function openModal(title, text, buttons) {
+    $('modalTitle').textContent = title;
+    $('modalText').textContent = text;
+    var box = $('modalBtns');
+    box.innerHTML = '';
+    buttons.forEach(function (b) {
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn ' + (b.cls || 'outline');
+      btn.textContent = b.label;
+      btn.onclick = function () {
+        if (!b.keep) closeModal();
+        if (b.onClick) b.onClick();
+      };
+      box.appendChild(btn);
+    });
+    $('modal').hidden = false;
+  }
+  function showMessage(title, text) {
+    openModal(title, text, [{ label: 'OK', cls: 'primary' }]);
+  }
+  function confirmBox(text) {
+    return new Promise(function (resolve) {
+      openModal('', text, [
+        { label: 'Так', cls: 'primary', onClick: function () { resolve(true); } },
+        { label: 'Ні', onClick: function () { resolve(false); } }
+      ]);
+    });
+  }
+
+  /* ---------- імена ---------- */
+  function normalizeNames() {
+    var c = D.formatPerson(els.criminalist.value);
+    var i = D.formatPerson(els.investigator.value);
+    var changed = false;
+    if (c !== els.criminalist.value) { els.criminalist.value = c; changed = true; }
+    if (i !== els.investigator.value) { els.investigator.value = i; changed = true; }
+    if (changed) saveSoon();
+  }
+
+  /* ---------- фото ---------- */
+  function loadImage(url) {
+    return new Promise(function (resolve, reject) {
+      var img = new Image();
+      img.onload = function () { resolve(img); };
+      img.onerror = function () { reject(new Error('не вдалося прочитати зображення')); };
+      img.src = url;
+    });
+  }
+  function blobToBuf(blob) {
+    if (blob.arrayBuffer) return blob.arrayBuffer();
+    return new Promise(function (resolve, reject) {
+      var fr = new FileReader();
+      fr.onload = function () { resolve(fr.result); };
+      fr.onerror = function () { reject(fr.error); };
+      fr.readAsArrayBuffer(blob);
+    });
+  }
+  /* Зменшує фото та зберігає як JPEG; браузер сам враховує поворот (EXIF). */
+  async function processImage(file) {
+    var url = URL.createObjectURL(file);
+    try {
+      var img = await loadImage(url);
+      var w0 = img.naturalWidth, h0 = img.naturalHeight;
+      if (!w0 || !h0) throw new Error('порожнє зображення');
+      var k = Math.min(1, MAX_SIDE / Math.max(w0, h0));
+      var w = Math.max(1, Math.round(w0 * k)), h = Math.max(1, Math.round(h0 * k));
+      var c = document.createElement('canvas');
+      c.width = w; c.height = h;
+      var ctx = c.getContext('2d');
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, w, h);
+      ctx.drawImage(img, 0, 0, w, h);
+      var blob = await new Promise(function (r) { c.toBlob(r, 'image/jpeg', QUALITY); });
+      c.width = 1; c.height = 1;
+      if (!blob) throw new Error('не вдалося стиснути зображення');
+      return { buf: await blobToBuf(blob), w: w, h: h };
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+  function photoUrl(buf) { return URL.createObjectURL(new Blob([buf], { type: 'image/jpeg' })); }
+
+  async function addFiles(files, focusLast) {
+    if (!files.length) return;
+    setBusy(true, 'Обробка фото…');
+    var added = 0, errors = [];
+    for (var i = 0; i < files.length; i++) {
+      try {
+        var r = await processImage(files[i]);
+        var id = Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+        state.photos.push({ id: id, buf: r.buf, w: r.w, h: r.h, caption: '', url: photoUrl(r.buf) });
+        await dbReq('photos', 'readwrite', function (os) { return os.put({ buf: r.buf, w: r.w, h: r.h }, id); })
+          .catch(function () { /* без збереження чернетки працюємо далі */ });
+        added++;
+      } catch (e) {
+        errors.push((files[i].name || 'фото') + ': ' + (e && e.message ? e.message : e));
+      }
+    }
+    setBusy(false);
+    saveNow();
+    render();
+    if (errors.length) showMessage('Помилка', 'Не вдалося обробити: ' + errors.join('; '));
+    if (focusLast && added) {
+      var last = els.list.querySelector('.photo:last-child textarea');
+      if (last) { last.focus(); last.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+    }
+  }
+
+  function movePhoto(i, d) {
+    var t = i + d;
+    if (t < 0 || t >= state.photos.length) return;
+    var p = state.photos.splice(i, 1)[0];
+    state.photos.splice(t, 0, p);
+    saveNow();
+    render();
+  }
+  async function removePhoto(i) {
+    if (!(await confirmBox('Видалити ілюстрацію ' + (i + 1) + '?'))) return;
+    var p = state.photos.splice(i, 1)[0];
+    if (p) {
+      URL.revokeObjectURL(p.url);
+      dbReq('photos', 'readwrite', function (os) { return os.delete(p.id); }).catch(function () { /* ignore */ });
+    }
+    saveNow();
+    render();
+  }
+
+  function iconBtn(svg, label, disabled, onClick) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'icon-btn';
+    b.innerHTML = svg;
+    b.setAttribute('aria-label', label);
+    b.title = label;
+    b.disabled = !!disabled;
+    b.onclick = onClick;
+    return b;
+  }
+
+  function render() {
+    els.count.textContent = state.photos.length;
+    els.list.innerHTML = '';
+    state.photos.forEach(function (p, i) {
+      var card = document.createElement('div');
+      card.className = 'photo';
+
+      var top = document.createElement('div');
+      top.className = 'photo-top';
+      var img = document.createElement('img');
+      img.className = 'thumb';
+      img.alt = '';
+      img.src = p.url;
+      var meta = document.createElement('div');
+      meta.className = 'pmeta';
+      var title = document.createElement('div');
+      title.className = 'ptitle';
+      title.textContent = 'Ілюстрація ' + (i + 1);
+      var ctrls = document.createElement('div');
+      ctrls.className = 'ctrls';
+      ctrls.appendChild(iconBtn(ICON_UP, 'Вище', i === 0, function () { movePhoto(i, -1); }));
+      ctrls.appendChild(iconBtn(ICON_DOWN, 'Нижче', i === state.photos.length - 1, function () { movePhoto(i, 1); }));
+      ctrls.appendChild(iconBtn(ICON_TRASH, 'Видалити', false, function () { removePhoto(i); }));
+      meta.appendChild(title);
+      meta.appendChild(ctrls);
+      top.appendChild(img);
+      top.appendChild(meta);
+
+      var label = document.createElement('label');
+      label.className = 'field';
+      var span = document.createElement('span');
+      span.textContent = 'Підпис до ілюстрації ' + (i + 1);
+      var ta = document.createElement('textarea');
+      ta.rows = 2;
+      ta.value = p.caption;
+      ta.placeholder = 'напр. Оглядове зображення входу до будинку';
+      ta.addEventListener('input', function () { p.caption = ta.value; saveSoon(); });
+      label.appendChild(span);
+      label.appendChild(ta);
+
+      card.appendChild(top);
+      card.appendChild(label);
+      els.list.appendChild(card);
+    });
+  }
+
+  /* ---------- створення Word ---------- */
+  async function finish() {
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    normalizeNames();
+    if (!state.photos.length) { showMessage('Помилка', 'Додайте хоча б одну ілюстрацію.'); return; }
+    setBusy(true, 'Створення Word-файлу…');
+    try {
+      await new Promise(function (r) { setTimeout(r, 60); });
+      await saveNow();
+      var iso = els.date.value || todayISO();
+      var images = state.photos.map(function (p) {
+        return { bytes: new Uint8Array(p.buf), ext: 'jpeg', w: p.w, h: p.h, caption: p.caption };
+      });
+      var bytes = D.buildDocx({
+        criminalist: els.criminalist.value, investigator: els.investigator.value,
+        date: iso, eo: els.eo.value, what: els.what.value
+      }, images);
+      var name = 'Таблиця_ілюстрацій_' + D.formatDate(iso).replace(/\./g, '-') + '.docx';
+      var file = new File([bytes], name, { type: MIME });
+      setBusy(false);
+      showResult(file);
+    } catch (e) {
+      setBusy(false);
+      showMessage('Помилка', 'Не вдалося створити файл: ' + (e && e.message ? e.message : e));
+    }
+  }
+
+  function download(file) {
+    var url = URL.createObjectURL(file);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = file.name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+  }
+
+  function showResult(file) {
+    var buttons = [];
+    var canShare = false;
+    try { canShare = !!(navigator.share && navigator.canShare && navigator.canShare({ files: [file] })); } catch (e) { canShare = false; }
+    if (canShare) {
+      buttons.push({
+        label: 'Поділитись / відкрити', cls: 'primary', keep: true,
+        onClick: function () {
+          navigator.share({ files: [file], title: file.name }).catch(function (e) {
+            if (!e || e.name !== 'AbortError') download(file);
+          });
+        }
+      });
+    }
+    buttons.push({ label: 'Зберегти файл', cls: canShare ? 'outline' : 'primary', keep: true, onClick: function () { download(file); } });
+    buttons.push({ label: 'Закрити' });
+    openModal('Файл готовий', file.name, buttons);
+  }
+
+  /* ---------- нова таблиця ---------- */
+  async function newTable() {
+    if (!(await confirmBox('Почати нову таблицю? Усі фото та підписи поточної таблиці буде видалено.'))) return;
+    state.photos.forEach(function (p) { URL.revokeObjectURL(p.url); });
+    state.photos = [];
+    els.investigator.value = '';
+    els.eo.value = '';
+    els.what.value = '';
+    els.date.value = todayISO();
+    dbReq('photos', 'readwrite', function (os) { return os.clear(); }).catch(function () { /* ignore */ });
+    saveNow();
+    render();
+    window.scrollTo(0, 0);
+  }
+
+  /* ---------- завантаження чернетки ---------- */
+  async function load() {
+    idb = await openDb();
+    try { els.criminalist.value = localStorage.getItem('criminalist') || ''; } catch (e) { /* ignore */ }
+    els.date.value = todayISO();
+    var meta = null;
+    try { meta = await dbReq('kv', 'readonly', function (os) { return os.get('draft'); }); } catch (e) { meta = null; }
+    if (meta) {
+      els.investigator.value = meta.investigator || '';
+      els.eo.value = meta.eo || '';
+      els.what.value = meta.what || '';
+      if (meta.date) els.date.value = meta.date;
+      var order = meta.order || [];
+      for (var i = 0; i < order.length; i++) {
+        var rec = null;
+        try { rec = await dbReq('photos', 'readonly', function (os) { return os.get(order[i].id); }); } catch (e) { rec = null; }
+        if (rec && rec.buf) {
+          state.photos.push({ id: order[i].id, buf: rec.buf, w: rec.w, h: rec.h, caption: order[i].caption || '', url: photoUrl(rec.buf) });
+        }
+      }
+    }
+    render();
+  }
+
+  /* ---------- події ---------- */
+  ['criminalist', 'investigator', 'eo', 'what', 'date'].forEach(function (k) {
+    els[k].addEventListener('input', saveSoon);
+    els[k].addEventListener('change', saveSoon);
+  });
+  els.criminalist.addEventListener('blur', normalizeNames);
+  els.investigator.addEventListener('blur', normalizeNames);
+
+  $('btnCamera').addEventListener('click', function () { els.cam.click(); });
+  $('btnGallery').addEventListener('click', function () { els.gal.click(); });
+  els.cam.addEventListener('change', function () {
+    var files = Array.prototype.slice.call(els.cam.files || []);
+    els.cam.value = '';
+    addFiles(files, true);
+  });
+  els.gal.addEventListener('change', function () {
+    var files = Array.prototype.slice.call(els.gal.files || []);
+    els.gal.value = '';
+    addFiles(files, files.length === 1);
+  });
+  $('btnFinish').addEventListener('click', finish);
+  $('btnNew').addEventListener('click', newTable);
+  document.addEventListener('visibilitychange', function () { if (document.hidden) saveNow(); });
+  window.addEventListener('pagehide', saveNow);
+
+  load();
+
+  if (navigator.storage && navigator.storage.persist) { navigator.storage.persist().catch(function () { /* ignore */ }); }
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', function () {
+      navigator.serviceWorker.register('./sw.js').catch(function () { /* ignore */ });
+    });
+  }
+})();
