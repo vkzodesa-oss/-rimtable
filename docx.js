@@ -47,6 +47,29 @@
       return i === words.length - 1 ? w.toUpperCase() : capWord(w);
     }).join(' ');
   }
+  /* Перша літера — мала (крім абревіатур на кшталт «ДТП»): текст іде після слів «за фактом». */
+  function lowerFirst(s) {
+    s = String(s == null ? '' : s);
+    if (!s) return s;
+    var first = s.charAt(0), lower = first.toLowerCase();
+    if (first === lower) return s;
+    if (s.length > 1) {
+      var second = s.charAt(1);
+      if (second !== second.toLowerCase()) return s;
+    }
+    return lower + s.slice(1);
+  }
+  /* ЄО/ЄРДР: 17 і більше символів -> «ЄРДР 12026…», менше -> «ЄО 1346».
+     Уже введений префікс «ЄО»/«ЄРДР»/«№» ігнорується. */
+  function formatEo(input) {
+    var v = String(input == null ? '' : input).trim();
+    var up = v.toUpperCase();
+    if (up.indexOf('ЄРДР') === 0) v = v.slice(4);
+    else if (up.indexOf('ЄО') === 0) v = v.slice(2);
+    v = v.replace(/№/g, '').replace(/\s+/g, '');
+    if (!v) return '';
+    return (v.length >= 17 ? 'ЄРДР ' : 'ЄО ') + v;
+  }
   /* '2026-10-12' -> '12.10.2026' */
   function formatDate(iso) {
     var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || '');
@@ -187,15 +210,15 @@
     var investigator = formatPerson(clean(info.investigator));
 
     var intro = 'до протоколу огляду місця події від ' + dateStr + ' року';
-    var what = clean(info.what);
+    var what = lowerFirst(clean(info.what));
     while (what.slice(-1) === '.') what = what.slice(0, -1).trim();
     if (what) intro += ' за фактом ' + what;
-    var eo = clean(info.eo);
+    var eo = formatEo(clean(info.eo));
     if (eo) intro += ' (' + eo + ')';
     intro = endWithPeriod(intro);
 
     var body = [];
-    body.push(para(run('ТАБЛИЦЯ ІЛЮСТРАЦІЙ', true, 32), 'center'));
+    body.push(para(run('ІЛЮСТРАТИВНА ТАБЛИЦЯ', true, 32), 'center'));
     body.push(para(run(intro), 'center'));
     body.push(emptyPara());
 
@@ -273,7 +296,7 @@
     return buildZip(entries);
   }
 
-  var api = { buildDocx: buildDocx, formatPerson: formatPerson, formatDate: formatDate };
+  var api = { buildDocx: buildDocx, formatPerson: formatPerson, formatDate: formatDate, lowerFirst: lowerFirst, formatEo: formatEo };
   root.CrimDocx = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

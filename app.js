@@ -108,6 +108,8 @@
     var changed = false;
     if (c !== els.criminalist.value) { els.criminalist.value = c; changed = true; }
     if (i !== els.investigator.value) { els.investigator.value = i; changed = true; }
+    var w = D.lowerFirst(els.what.value);
+    if (w !== els.what.value) { els.what.value = w; changed = true; }
     if (changed) saveSoon();
   }
 
@@ -274,7 +276,7 @@
         criminalist: els.criminalist.value, investigator: els.investigator.value,
         date: iso, eo: els.eo.value, what: els.what.value
       }, images);
-      var name = 'Таблиця_ілюстрацій_' + D.formatDate(iso).replace(/\./g, '-') + '.docx';
+      var name = 'Ілюстративна_таблиця_' + D.formatDate(iso).replace(/\./g, '-') + '.docx';
       var file = new File([bytes], name, { type: MIME });
       setBusy(false);
       showResult(file);
@@ -360,6 +362,14 @@
   });
   els.criminalist.addEventListener('blur', normalizeNames);
   els.investigator.addEventListener('blur', normalizeNames);
+  els.what.addEventListener('blur', normalizeNames);
+
+  /* Поки відкрита клавіатура, нижню панель ховаємо, щоб вона не з’їдала екран. */
+  function isTextField(el) { return el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') && el.type !== 'file'; }
+  document.addEventListener('focusin', function (e) { if (isTextField(e.target)) document.body.classList.add('typing'); });
+  document.addEventListener('focusout', function () {
+    setTimeout(function () { if (!isTextField(document.activeElement)) document.body.classList.remove('typing'); }, 120);
+  });
 
   $('btnCamera').addEventListener('click', function () { els.cam.click(); });
   $('btnGallery').addEventListener('click', function () { els.gal.click(); });

@@ -13,7 +13,7 @@ html, body { margin: 0; background: var(--bg); color: var(--text);
 .appbar h1 { flex: 1; margin: 0; font-size: 20px; font-weight: 600; }
 .logo { border-radius: 6px; background: #fff; padding: 2px; }
 .icon-btn { background: transparent; border: 0; color: inherit; width: 44px; height: 44px; border-radius: 22px; display: grid; place-items: center; }
-main { max-width: 640px; margin: 0 auto; padding: 16px 16px calc(96px + env(safe-area-inset-bottom)); }
+main { max-width: 640px; margin: 0 auto; padding: 16px 16px calc(150px + env(safe-area-inset-bottom)); }
 h2 { font-size: 20px; margin: 18px 0 12px; }
 .field { display: block; margin-bottom: 12px; }
 .field > span { display: block; font-size: 13px; color: var(--muted); margin-bottom: 4px; }
@@ -41,7 +41,12 @@ textarea { resize: vertical; }
 .photo .field { margin: 10px 0 0; }
 .bottombar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; background: var(--bg);
   padding: 10px 14px calc(10px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); }
-.bottombar .btn { width: 100%; max-width: 640px; margin: 0 auto; display: flex; }
+.bar-inner { max-width: 640px; margin: 0 auto; display: flex; flex-direction: column; gap: 8px; }
+.bottombar .btn-row { gap: 10px; }
+.bottombar .btn { min-height: 46px; }
+.bottombar #btnFinish { width: 100%; }
+body.typing .bottombar { display: none; }
+body.typing main { padding-bottom: 24px; }
 .overlay { position: fixed; inset: 0; z-index: 20; background: rgba(0,0,0,.55); display: flex; flex-direction: column;
   align-items: center; justify-content: center; color: #fff; padding: 20px; }
 .overlay[hidden] { display: none; }
