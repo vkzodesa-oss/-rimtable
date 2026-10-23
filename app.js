@@ -7,6 +7,9 @@
   var MAX_SIDE = 1800;
   var QUALITY = 0.85;
 
+  var KINDS = ['', 'Орієнтуюче зображення', 'Оглядове зображення', 'Вузлове зображення', 'Детальне зображення'];
+  function validKind(k) { return KINDS.indexOf(k) >= 0 ? k : ''; }
+
   var ICON_UP = '<svg viewBox="0 0 24 24" width="22" height="22"><path fill="currentColor" d="M4 12l1.4 1.4L11 7.8V20h2V7.8l5.6 5.6L20 12l-8-8-8 8z"/></svg>';
   var ICON_DOWN = '<svg viewBox="0 0 24 24" width="22" height="22"><path fill="currentColor" d="M20 12l-1.4-1.4L13 16.2V4h-2v12.2l-5.6-5.6L4 12l8 8 8-8z"/></svg>';
   var ICON_CLOSE = '<svg viewBox="0 0 24 24" width="24" height="24"><path fill="currentColor" d="M19 6.4 17.6 5 12 10.6 6.4 5 5 6.4 10.6 12 5 17.6 6.4 19 12 13.4 17.6 19 19 17.6 13.4 12z"/></svg>';
@@ -17,7 +20,7 @@
     criminalist: $('criminalist'), investigator: $('investigator'), date: $('date'), eo: $('eo'), what: $('what'),
     count: $('count'), list: $('photoList'), cam: $('camInput'), gal: $('galInput')
   };
-  var state = { photos: [] };
+  var state = { photos: [], role: 'Слідчий' };
 
   /* ---------- сховище (IndexedDB) ---------- */
   var idb = null;
@@ -59,8 +62,8 @@
     clearTimeout(saveTimer);
     try { localStorage.setItem('criminalist', els.criminalist.value.trim()); } catch (e) { /* ignore */ }
     var meta = {
-      investigator: els.investigator.value, eo: els.eo.value, what: els.what.value, date: els.date.value,
-      order: state.photos.map(function (p) { return { id: p.id, caption: p.caption }; })
+      investigator: els.investigator.value, role: state.role, eo: els.eo.value, what: els.what.value, date: els.date.value,
+      order: state.photos.map(function (p) { return { id: p.id, caption: p.caption, kind: p.kind || '' }; })
     };
     return dbReq('kv', 'readwrite', function (os) { return os.put(meta, 'draft'); }).catch(function () { /* ignore */ });
   }
@@ -99,6 +102,15 @@
         { label: 'Так', cls: 'primary', onClick: function () { resolve(true); } },
         { label: 'Ні', onClick: function () { resolve(false); } }
       ]);
+    });
+  }
+
+  /* ---------- слідчий / дізнавач ---------- */
+  function applyRole() {
+    var isD = state.role === 'Дізнавач';
+    $('invLabel').textContent = isD ? 'Ім’я ПРІЗВИЩЕ дізнавача' : 'Ім’я ПРІЗВИЩЕ слідчого';
+    Array.prototype.forEach.call(document.querySelectorAll('.seg-btn'), function (b) {
+      b.classList.toggle('on', b.getAttribute('data-role') === state.role);
     });
   }
 
@@ -248,7 +260,7 @@
       try {
         var r = await processImage(files[i]);
         var id = Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-        pending.push({ id: id, buf: r.buf, w: r.w, h: r.h, caption: '', url: photoUrl(r.buf) });
+        pending.push({ id: id, buf: r.buf, w: r.w, h: r.h, caption: '', kind: '', url: photoUrl(r.buf) });
       } catch (e) {
         errors.push((files[i].name || 'фото') + ': ' + (e && e.message ? e.message : e));
       }
@@ -338,6 +350,21 @@
       top.appendChild(img);
       top.appendChild(meta);
 
+      var kLabel = document.createElement('label');
+      kLabel.className = 'field';
+      var kSpan = document.createElement('span');
+      kSpan.textContent = 'Вид зйомки (початок підпису)';
+      var sel = document.createElement('select');
+      KINDS.forEach(function (k) {
+        var o = document.createElement('option');
+        o.value = k;
+        o.textContent = k || '—';
+        sel.appendChild(o);
+      });
+      sel.value = p.kind || '';
+      kLabel.appendChild(kSpan);
+      kLabel.appendChild(sel);
+
       var label = document.createElement('label');
       label.className = 'field';
       var span = document.createElement('span');
@@ -345,12 +372,18 @@
       var ta = document.createElement('textarea');
       ta.rows = 2;
       ta.value = p.caption;
-      ta.placeholder = 'напр. Оглядове зображення входу до будинку';
+      function applyKind() {
+        ta.setAttribute('autocapitalize', p.kind ? 'none' : 'sentences');
+        ta.placeholder = p.kind ? 'напр. входу до будинку' : 'напр. Оглядове зображення входу до будинку';
+      }
+      applyKind();
+      sel.addEventListener('change', function () { p.kind = sel.value; applyKind(); saveSoon(); });
       ta.addEventListener('input', function () { p.caption = ta.value; saveSoon(); });
       label.appendChild(span);
       label.appendChild(ta);
 
       card.appendChild(top);
+      card.appendChild(kLabel);
       card.appendChild(label);
       els.list.appendChild(card);
     });
@@ -367,10 +400,10 @@
       await saveNow();
       var iso = els.date.value || todayISO();
       var images = state.photos.map(function (p) {
-        return { bytes: new Uint8Array(p.buf), ext: 'jpeg', w: p.w, h: p.h, caption: p.caption };
+        return { bytes: new Uint8Array(p.buf), ext: 'jpeg', w: p.w, h: p.h, caption: p.caption, kind: p.kind || '' };
       });
       var bytes = D.buildDocx({
-        criminalist: els.criminalist.value, investigator: els.investigator.value,
+        criminalist: els.criminalist.value, investigator: els.investigator.value, role: state.role,
         date: iso, eo: els.eo.value, what: els.what.value
       }, images);
       var name = 'Ілюстративна_таблиця_' + D.formatDate(iso).replace(/\./g, '-') + '.docx';
@@ -398,19 +431,29 @@
     var buttons = [];
     var canShare = false;
     try { canShare = !!(navigator.share && navigator.canShare && navigator.canShare({ files: [file] })); } catch (e) { canShare = false; }
+    var isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    var text = file.name;
     if (canShare) {
       buttons.push({
-        label: 'Поділитись / відкрити', cls: 'primary', keep: true,
+        label: 'Поділитись', cls: 'primary', keep: true,
         onClick: function () {
           navigator.share({ files: [file], title: file.name }).catch(function (e) {
-            if (!e || e.name !== 'AbortError') download(file);
+            if (e && e.name === 'AbortError') return;
+            $('modalText').textContent = file.name + '\n\nНе вдалося поділитись' + (e && e.name ? ' (' + e.name + ')' : '') +
+              '. Натисніть «Зберегти файл» і відкрийте його з «Файлів» або зі сповіщення про завантаження.';
           });
         }
       });
+    } else {
+      text += '\n\nЦей браузер не дозволяє надсилати файли .docx через «Поділитись». Натисніть «Зберегти файл», ' +
+        'потім відкрийте його зі сповіщення про завантаження або в застосунку «Файли» (чи в Word) і поділіться звідти.';
     }
     buttons.push({ label: 'Зберегти файл', cls: canShare ? 'outline' : 'primary', keep: true, onClick: function () { download(file); } });
+    if (isIOS && !canShare) {
+      buttons.push({ label: 'Відкрити', cls: 'outline', keep: true, onClick: function () { window.open(URL.createObjectURL(file), '_blank'); } });
+    }
     buttons.push({ label: 'Закрити' });
-    openModal('Файл готовий', file.name, buttons);
+    openModal('Файл готовий', text, buttons);
   }
 
   /* ---------- нова таблиця ---------- */
@@ -437,6 +480,7 @@
     try { meta = await dbReq('kv', 'readonly', function (os) { return os.get('draft'); }); } catch (e) { meta = null; }
     if (meta) {
       els.investigator.value = meta.investigator || '';
+      if (meta.role === 'Дізнавач') state.role = 'Дізнавач';
       els.eo.value = meta.eo || '';
       els.what.value = meta.what || '';
       if (meta.date) els.date.value = meta.date;
@@ -445,10 +489,11 @@
         var rec = null;
         try { rec = await dbReq('photos', 'readonly', function (os) { return os.get(order[i].id); }); } catch (e) { rec = null; }
         if (rec && rec.buf) {
-          state.photos.push({ id: order[i].id, buf: rec.buf, w: rec.w, h: rec.h, caption: order[i].caption || '', url: photoUrl(rec.buf) });
+          state.photos.push({ id: order[i].id, buf: rec.buf, w: rec.w, h: rec.h, caption: order[i].caption || '', kind: validKind(order[i].kind), url: photoUrl(rec.buf) });
         }
       }
     }
+    applyRole();
     render();
   }
 
@@ -484,6 +529,10 @@
   $('btnNew').addEventListener('click', newTable);
   document.addEventListener('visibilitychange', function () { if (document.hidden) saveNow(); });
   window.addEventListener('pagehide', saveNow);
+
+  Array.prototype.forEach.call(document.querySelectorAll('.seg-btn'), function (b) {
+    b.addEventListener('click', function () { state.role = b.getAttribute('data-role'); applyRole(); saveSoon(); });
+  });
 
   load();
 

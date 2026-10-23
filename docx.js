@@ -117,9 +117,9 @@
     return '<w:p><w:pPr><w:tabs><w:tab w:val="right" w:pos="9355"/></w:tabs><w:spacing w:after="0"/></w:pPr>' +
       run(label) + '<w:r><w:tab/></w:r>' + run(name) + '</w:p>';
   }
-  function footerXml(criminalist, investigator) {
+  function footerXml(criminalist, investigator, role) {
     return DECL + '<w:ftr xmlns:w="' + NS_W + '" xmlns:r="' + NS_R + '">' +
-      signLine('Спеціаліст', criminalist) + emptyPara() + signLine('Слідчий', investigator) + '</w:ftr>';
+      signLine('Спеціаліст:', criminalist) + emptyPara() + signLine(role + ':', investigator) + '</w:ftr>';
   }
 
   var STYLES = DECL + '<w:styles xmlns:w="' + NS_W + '"><w:docDefaults><w:rPrDefault><w:rPr>' +
@@ -202,12 +202,13 @@
   }
 
   /* ---------- збирання документа ----------
-     info:   { criminalist, investigator, date: 'РРРР-ММ-ДД', eo, what }
-     images: [{ bytes: Uint8Array, ext: 'jpeg'|'png', w, h, caption }] */
+     info:   { criminalist, investigator, role: 'Слідчий'|'Дізнавач', date: 'РРРР-ММ-ДД', eo, what }
+     images: [{ bytes: Uint8Array, ext: 'jpeg'|'png', w, h, caption, kind }] */
   function buildDocx(info, images) {
     var dateStr = formatDate(info.date);
     var criminalist = formatPerson(clean(info.criminalist));
     var investigator = formatPerson(clean(info.investigator));
+    var role = info.role === 'Дізнавач' ? 'Дізнавач' : 'Слідчий';
 
     var intro = 'до протоколу огляду місця події від ' + dateStr + ' року';
     var what = lowerFirst(clean(info.what));
@@ -224,9 +225,12 @@
 
     var n = images.length, caps = [], nat = [];
     images.forEach(function (im, i) {
-      var cap = 'Ілюстрація ' + (i + 1) + '.';
+      var kind = clean(im.kind);
       var c = clean(im.caption);
-      if (c) cap = endWithPeriod(cap + ' ' + c);
+      var text = c;
+      if (kind) text = c ? kind + ' ' + lowerFirst(c) : kind;
+      var cap = 'Ілюстрація ' + (i + 1) + '.';
+      if (text) cap = endWithPeriod(cap + ' ' + text);
       caps.push(cap);
       var w = im.w, h = im.h;
       if (!(w > 0) || !(h > 0)) { w = 4; h = 3; }
@@ -290,8 +294,8 @@
       { name: 'word/styles.xml', data: B(STYLES) },
       { name: 'word/header1.xml', data: B(headerXml('Продовження додатка 1')) },
       { name: 'word/header2.xml', data: B(headerXml('Додаток 1')) },
-      { name: 'word/footer1.xml', data: B(footerXml(criminalist, investigator)) },
-      { name: 'word/footer2.xml', data: B(footerXml(criminalist, investigator)) }
+      { name: 'word/footer1.xml', data: B(footerXml(criminalist, investigator, role)) },
+      { name: 'word/footer2.xml', data: B(footerXml(criminalist, investigator, role)) }
     ].concat(media);
     return buildZip(entries);
   }

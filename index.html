@@ -27,7 +27,11 @@
     <h2>Дані протоколу</h2>
     <label class="field"><span>Ім’я ПРІЗВИЩЕ криміналіста</span>
       <input id="criminalist" type="text" autocomplete="off" autocapitalize="words" enterkeyhint="next"></label>
-    <label class="field"><span>Ім’я ПРІЗВИЩЕ слідчого</span>
+    <div class="seg" role="group" aria-label="Слідчий або дізнавач">
+      <button type="button" class="seg-btn on" data-role="Слідчий">Слідчий</button>
+      <button type="button" class="seg-btn" data-role="Дізнавач">Дізнавач</button>
+    </div>
+    <label class="field"><span id="invLabel">Ім’я ПРІЗВИЩЕ слідчого</span>
       <input id="investigator" type="text" autocomplete="off" autocapitalize="words" enterkeyhint="next"></label>
     <label class="field"><span>Дата огляду</span>
       <input id="date" type="date"></label>
