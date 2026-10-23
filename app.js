@@ -9,6 +9,7 @@
 
   var ICON_UP = '<svg viewBox="0 0 24 24" width="22" height="22"><path fill="currentColor" d="M4 12l1.4 1.4L11 7.8V20h2V7.8l5.6 5.6L20 12l-8-8-8 8z"/></svg>';
   var ICON_DOWN = '<svg viewBox="0 0 24 24" width="22" height="22"><path fill="currentColor" d="M20 12l-1.4-1.4L13 16.2V4h-2v12.2l-5.6-5.6L4 12l8 8 8-8z"/></svg>';
+  var ICON_CLOSE = '<svg viewBox="0 0 24 24" width="24" height="24"><path fill="currentColor" d="M19 6.4 17.6 5 12 10.6 6.4 5 5 6.4 10.6 12 5 17.6 6.4 19 12 13.4 17.6 19 19 17.6 13.4 12z"/></svg>';
   var ICON_TRASH = '<svg viewBox="0 0 24 24" width="22" height="22"><path fill="currentColor" d="M6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>';
 
   function $(id) { return document.getElementById(id); }
@@ -156,27 +157,123 @@
   }
   function photoUrl(buf) { return URL.createObjectURL(new Blob([buf], { type: 'image/jpeg' })); }
 
-  async function addFiles(files, focusLast) {
+  /* Екран «Порядок ілюстрацій»: торкайтесь фото в потрібному порядку. Повертає масив у цьому порядку або null. */
+  function chooseOrder(pending) {
+    return new Promise(function (resolve) {
+      var order = [];
+      var page = document.createElement('div');
+      page.className = 'order-page';
+
+      var head = document.createElement('div');
+      head.className = 'order-head';
+      var title = document.createElement('h3');
+      title.textContent = 'Порядок ілюстрацій';
+      var reset = document.createElement('button');
+      reset.type = 'button';
+      reset.className = 'link-btn';
+      reset.textContent = 'Скинути';
+
+      var hint = document.createElement('p');
+      hint.className = 'order-hint';
+      hint.textContent = 'Торкайтесь фото в тому порядку, у якому вони мають бути в таблиці. Повторне торкання скасовує вибір.';
+
+      var grid = document.createElement('div');
+      grid.className = 'order-grid';
+      var cells = [];
+      pending.forEach(function (p, i) {
+        var cell = document.createElement('button');
+        cell.type = 'button';
+        cell.className = 'order-cell';
+        var im = document.createElement('img');
+        im.src = p.url;
+        im.alt = '';
+        var badge = document.createElement('span');
+        badge.className = 'order-badge';
+        cell.appendChild(im);
+        cell.appendChild(badge);
+        cell.addEventListener('click', function () {
+          var k = order.indexOf(i);
+          if (k >= 0) order.splice(k, 1); else order.push(i);
+          update();
+        });
+        grid.appendChild(cell);
+        cells.push({ cell: cell, badge: badge });
+      });
+
+      var foot = document.createElement('div');
+      foot.className = 'order-foot';
+      var ok = document.createElement('button');
+      ok.type = 'button';
+      ok.className = 'btn primary';
+      foot.appendChild(ok);
+
+      function update() {
+        cells.forEach(function (c, i) {
+          var k = order.indexOf(i);
+          c.cell.classList.toggle('sel', k >= 0);
+          c.badge.textContent = k >= 0 ? String(k + 1) : '';
+        });
+        ok.textContent = 'Додати (' + order.length + ' з ' + pending.length + ' обрано)';
+        reset.disabled = !order.length;
+      }
+      function done(result) {
+        if (page.parentNode) page.parentNode.removeChild(page);
+        resolve(result);
+      }
+
+      head.appendChild(iconBtn(ICON_CLOSE, 'Скасувати', false, function () { done(null); }));
+      head.appendChild(title);
+      head.appendChild(reset);
+      reset.addEventListener('click', function () { order = []; update(); });
+      ok.addEventListener('click', function () {
+        var rest = [];
+        pending.forEach(function (_, i) { if (order.indexOf(i) < 0) rest.push(i); });
+        done(order.concat(rest).map(function (i) { return pending[i]; }));
+      });
+
+      page.appendChild(head);
+      page.appendChild(hint);
+      page.appendChild(grid);
+      page.appendChild(foot);
+      document.body.appendChild(page);
+      update();
+    });
+  }
+
+  async function addFiles(files, focusLast, askOrder) {
     if (!files.length) return;
     setBusy(true, 'Обробка фото…');
-    var added = 0, errors = [];
+    var pending = [], errors = [];
     for (var i = 0; i < files.length; i++) {
       try {
         var r = await processImage(files[i]);
         var id = Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-        state.photos.push({ id: id, buf: r.buf, w: r.w, h: r.h, caption: '', url: photoUrl(r.buf) });
-        await dbReq('photos', 'readwrite', function (os) { return os.put({ buf: r.buf, w: r.w, h: r.h }, id); })
-          .catch(function () { /* без збереження чернетки працюємо далі */ });
-        added++;
+        pending.push({ id: id, buf: r.buf, w: r.w, h: r.h, caption: '', url: photoUrl(r.buf) });
       } catch (e) {
         errors.push((files[i].name || 'фото') + ': ' + (e && e.message ? e.message : e));
       }
     }
     setBusy(false);
+
+    var ordered = pending;
+    if (askOrder && pending.length > 1) {
+      ordered = await chooseOrder(pending);
+      if (!ordered) {
+        pending.forEach(function (p) { URL.revokeObjectURL(p.url); });
+        if (errors.length) showMessage('Помилка', 'Не вдалося обробити: ' + errors.join('; '));
+        return;
+      }
+    }
+    for (var j = 0; j < ordered.length; j++) {
+      var ph = ordered[j];
+      state.photos.push(ph);
+      await dbReq('photos', 'readwrite', function (os) { return os.put({ buf: ph.buf, w: ph.w, h: ph.h }, ph.id); })
+        .catch(function () { /* без збереження чернетки працюємо далі */ });
+    }
     saveNow();
     render();
     if (errors.length) showMessage('Помилка', 'Не вдалося обробити: ' + errors.join('; '));
-    if (focusLast && added) {
+    if (focusLast && ordered.length) {
       var last = els.list.querySelector('.photo:last-child textarea');
       if (last) { last.focus(); last.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
     }
@@ -376,12 +473,12 @@
   els.cam.addEventListener('change', function () {
     var files = Array.prototype.slice.call(els.cam.files || []);
     els.cam.value = '';
-    addFiles(files, true);
+    addFiles(files, true, false);
   });
   els.gal.addEventListener('change', function () {
     var files = Array.prototype.slice.call(els.gal.files || []);
     els.gal.value = '';
-    addFiles(files, files.length === 1);
+    addFiles(files, files.length === 1, true);
   });
   $('btnFinish').addEventListener('click', finish);
   $('btnNew').addEventListener('click', newTable);
