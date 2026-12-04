@@ -1,8 +1,8 @@
 /* Service worker: працює без інтернету. Онлайн завжди бере свіжі файли, офлайн — з кешу. */
-const CACHE = 'crimtable-v5';
+const CACHE = 'crimtable-v9';
 const SHELL = [
-  './', './index.html', './style.css', './app.js', './docx.js', './manifest.webmanifest',
-  './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png', './icons/favicon.png'
+  './', './index.html', './style.css', './app.js', './docx.js', './editor.js', './manifest.webmanifest',
+  './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png', './icons/favicon.png', './icons/logo.png'
 ];
 
 self.addEventListener('install', (e) => {
